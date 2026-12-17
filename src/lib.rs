@@ -4,3 +4,4 @@ pub mod storage_engine;
 pub use storage_engine::store::{Account, Store};
 pub use storage_engine::v1_rewrite;
 pub use storage_engine::v2_fixed_length;
+pub use storage_engine::v3_directory;

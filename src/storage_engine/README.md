@@ -85,3 +85,52 @@ might prove insufficient after a while. Personal data such names and addresses a
 
 You could design for this by, say, allocating 2KB for every database field, irrespective of its actual length. That will
 be supremely wasteful and a great example of egregious space amplification.
+
+## Variable-length records
+
+Separate the location of a record from its identity by introducing a record directory.
+
+<img src="./images/v3_directory.png" height="300px">
+
+If A001 grows beyond its allocated space, append the new record to the end of the file and change the corresponding 
+directory entry. Neighbouring records do not need to move.
+
+<img src="./images/v3_directory_before_update.png" height="200px">
+<img src="./images/v3_directory_after_update.png" height="200px">
+
+This is called **indirection**. In the fixed-length design, we computed the offset from `id` and looked it up directly.
+Here, `id` points to a fixed directory *slot*, which contains a variable `offset` and `length`. That's how we go from
+fixed-length to variable-length fields.
+
+### Breaking point
+
+**Space amplification**: Repeated updates leave behind unused portions of the file. The file grows even if the amount of 
+useful information remains roughly constant.
+
+Here's a byte-by-byte representation (`xxd -a`) of the database after a `tests/stores.ts` run.
+
+```
+00000000: 07c0 0000 0000 0000 0100 0000 0000 0000  ................
+00000010: 0000 0000 0000 0000 03c0 0000 0000 0000  ................
+00000020: 0400 0000 0000 0000 0000 0000 0000 0000  ................
+00000030: 0000 0000 0000 0000 0000 0000 0000 0000  ................
+*
+0000c000: 3939 392d 3530 3039 3030 3030 3030       999-5009000000
+```
+
+The tests make four `db.put` calls with (`id`, `balance`) tuples in this order:
+
+1. (`1`, `999`)
+2. (`3`, `-500`)
+3. (`1`, `1000000`)
+4. (`1`, `9`)
+
+ID 1, starts off as `999`. Then next record ID 3 is written next to it with a balance of -500. This leaves not enough
+room for next update `1000000` for ID 1 so it's written to the end of the file. Finally, ID 1 balance is updated to `9`.
+At this point, the database changes the `1` in `1000000` to `9` and `length` in the directory entry to `1`. The dangling
+0s pose no threat as they won't be read by database logic.
+
+<img src="./images/v3_directory_fragmentation.png" height="400px">
+
+Almost 2/3rd of space used by our database has unreferenced, stale data. This is **fragmentation**.
+

@@ -1,3 +1,4 @@
 pub mod store;
 pub mod v1_rewrite;
 pub mod v2_fixed_length;
+pub mod v3_directory;

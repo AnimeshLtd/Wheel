@@ -2,6 +2,7 @@ use std::io;
 use std::path::Path;
 use wheel::v1_rewrite::RewriteStore;
 use wheel::v2_fixed_length::FixedLengthStore;
+use wheel::v3_directory::DirectoryStore;
 use wheel::{Account, Store};
 
 fn exercise<S: Store>(name: &str, open: impl Fn(&Path) -> io::Result<S>) {
@@ -39,4 +40,9 @@ fn rewrite() {
 #[test]
 fn fixed_length() {
     exercise("v2_fixed_length", FixedLengthStore::open);
+}
+
+#[test]
+fn directory() {
+    exercise("v3_directory", DirectoryStore::open);
 }
