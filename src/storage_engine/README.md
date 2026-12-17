@@ -102,7 +102,7 @@ This is called **indirection**. In the fixed-length design, we computed the offs
 Here, `id` points to a fixed directory *slot*, which contains a variable `offset` and `length`. That's how we go from
 fixed-length to variable-length fields.
 
-### Breaking point
+### Breaking point
 
 **Space amplification**: Repeated updates leave behind unused portions of the file. The file grows even if the amount of 
 useful information remains roughly constant.
@@ -134,3 +134,30 @@ At this point, the database changes the `1` in `1000000` to `9` and `length` in 
 
 Almost 2/3rd of space used by our database has unreferenced, stale data. This is **fragmentation**.
 
+## Append-only Log
+
+Instead of maintaining a directory on disk, and updating existing records, let's just never overwrite anything. Open a
+file and add every modification as a new entry at the end of the file.
+
+The current balance of a particular account would be simply its most recent entry in the log.
+
+<img src="./images/v4_log.png" height="200px">
+
+Some decent benefits:
+
+- writes are stored sequentially in the file and not scattered across the disk
+- existing records are not overwritten
+- retain previous versions of the data
+- write path is extremely simple (see `v4_log.rs`)
+
+**How to handle deletions?** Append a special record noting that an account no longer exists. This is called a 
+**tombstone**.
+
+### Breaking Point
+
+Reads are painfully slow. Every read starts at the top of the file and traverses it line by line to find the latest
+entry for an account. Proper `O(N)` stuff.
+
+Older versions of data can accumulate over time and take up a significant chunk of storage.
+
+Tradeoff here is clear: no write amplification, very high read and space amplification.

@@ -1,6 +1,6 @@
 use super::store::{Account, Store, invalid, open_file};
 use std::fs::File;
-use std::io::{self, Read, Write, Seek, SeekFrom};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::mem::size_of;
 use std::path::Path;
 
@@ -50,7 +50,7 @@ impl Entry {
 }
 
 pub struct DirectoryStore {
-    file: File
+    file: File,
 }
 
 impl DirectoryStore {
@@ -96,7 +96,7 @@ impl DirectoryStore {
         if entry.offset < HEADER_BYTES || entry.length > MAX_BYTES_FOR_BALANCE || end > file_len {
             return Err(invalid());
         }
-        
+
         Ok(())
     }
 }
@@ -117,7 +117,7 @@ impl Store for DirectoryStore {
 
         let updated = Entry {
             offset,
-            length: data.len() as u32
+            length: data.len() as u32,
         };
 
         self.write_entry(a.id, updated)
@@ -136,7 +136,7 @@ impl Store for DirectoryStore {
 
         let text = std::str::from_utf8(&buf).map_err(|_| invalid())?;
         let balance = text.parse().map_err(|_| invalid())?;
-        
+
         Ok(Some(Account { id, balance }))
     }
 }
