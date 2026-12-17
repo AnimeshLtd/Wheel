@@ -206,3 +206,26 @@ There's a tradeoff here: we're optimising for space amplification by allowing fo
 Compaction reclaims storage by performing additonal reads and writes in the background. If the database generates 50MB
 of stale data every second, but reclaims only 30MB/s, it accumulates 20MB of garbage per second, i.e. 72GB per hour.
 Unmanaged this could lead to disk exhaustion.
+
+## Performance Comparison
+
+Got these numbers after running `examples/compare.rs` on my machine:
+
+```
+store          insert       update       read         reopen            bytes
+------------------------------------------------------------------------------
+rewrite        128.810458ms 358.831334ms 78.623792ms  19.417µs          11893
+fixed          2.472084ms   3.52325ms    2.27275ms    39.583µs          12000
+directory      5.467084ms   9.608583ms   3.917375ms   59.583µs          66475
+log            2.979416ms   5.012375ms   378.226542ms 35.209µs          32459
+indexed        2.92725ms    5.508791ms   1.945ms      230.667µs         32459
+compacting     2.833416ms   5.328167ms   1.891958ms   193.625µs         32459
+
+compaction: 4.093875ms, 32459 -> 11893 bytes
+```
+
+The benchmark executes the same workload against every implementation:
+
+- 1,000 initial insertions
+- 2,000 updates
+- 2,000 point reads
