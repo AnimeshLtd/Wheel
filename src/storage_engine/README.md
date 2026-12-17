@@ -185,3 +185,24 @@ works.
 
 Space amplification remains unresolved. We do not reclaim space occupied by stale data. For oft-update data, old versions
 will significantly outnumber latest data.
+
+## Compaction
+
+Obsolete data occupying disk space remains a problem.
+
+Compaction addresses it in this way:
+
+1. Read the old log
+2. Copy only the latest versions of each record into new file
+3. Update the index
+4. Delete the old file
+
+<img src="./images/v6_compaction.png" height="300px">
+
+### Breaking point
+
+There's a tradeoff here: we're optimising for space amplification by allowing for some read and write amplification.
+
+Compaction reclaims storage by performing additonal reads and writes in the background. If the database generates 50MB
+of stale data every second, but reclaims only 30MB/s, it accumulates 20MB of garbage per second, i.e. 72GB per hour.
+Unmanaged this could lead to disk exhaustion.
