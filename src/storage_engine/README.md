@@ -161,3 +161,27 @@ entry for an account. Proper `O(N)` stuff.
 Older versions of data can accumulate over time and take up a significant chunk of storage.
 
 Tradeoff here is clear: no write amplification, very high read and space amplification.
+
+## Indexed log
+
+The retrieval problem of the append-only log can be solved by maintaining an in-memory hash table that maps each account
+ID to the offset of its most recent record.
+
+When a write arrives:
+
+1. Append the new record to the file
+2. Update the corresponding hash table entry
+
+When a read arrives, look up the hash table and seek directly to the record on disk.
+
+If the database restarts, reconstruct the hash table by scanning the log.
+
+<img src="./images//v5_indexed_log.png" height="300px">
+
+This is pretty close to how Riak's storage engine [Bitcask](https://docs.riak.com/riak/kv/2.2.3/setup/planning/backend/bitcask/index.html)
+works.
+
+### Breaking point
+
+Space amplification remains unresolved. We do not reclaim space occupied by stale data. For oft-update data, old versions
+will significantly outnumber latest data.

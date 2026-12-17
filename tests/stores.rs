@@ -4,6 +4,7 @@ use wheel::v1_rewrite::RewriteStore;
 use wheel::v2_fixed_length::FixedLengthStore;
 use wheel::v3_directory::DirectoryStore;
 use wheel::v4_log::LogStore;
+use wheel::v5_indexed_log::IndexedLogStore;
 use wheel::{Account, Store};
 
 fn exercise<S: Store>(name: &str, open: impl Fn(&Path) -> io::Result<S>) {
@@ -51,4 +52,9 @@ fn directory() {
 #[test]
 fn log() {
     exercise("v4_log", LogStore::open);
+}
+
+#[test]
+fn indexed_log() {
+    exercise("v5_indexed_log", IndexedLogStore::open);
 }
