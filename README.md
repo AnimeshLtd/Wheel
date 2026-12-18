@@ -42,7 +42,7 @@ pub struct Account {
 }
 ```
 
-## Simplest persistent database
+## v1: Simplest persistent database
 
 At its most fundamental level, a persistent database provides three capabilities:
 
@@ -68,7 +68,7 @@ If the database grows, searching and rewriting the entire file becomes prohibiti
 - Write amplification = massive, entire file is rewritten to update a single record
 - Read amplification = massive, entire file is read to fetch a single record
 
-## Fixed-width binary records
+## v2: Fixed-width binary records
 
 Database records do not need to be represented as human-readable characters. They can be stored as binary integers.
 
@@ -93,7 +93,7 @@ might prove insufficient after a while. Personal data such names and addresses a
 You could design for this by, say, allocating 2KB for every database field, irrespective of its actual length. That will
 be supremely wasteful and a great example of egregious space amplification.
 
-## Variable-length records
+## v3: Variable-length records
 
 Separate the location of a record from its identity by introducing a record directory.
 
@@ -141,7 +141,7 @@ At this point, the database changes the `1` in `1000000` to `9` and `length` in 
 
 Almost 2/3rd of space used by our database has unreferenced, stale data. This is **fragmentation**.
 
-## Append-only Log
+## v4: Append-only Log
 
 Instead of maintaining a directory on disk, and updating existing records, let's just never overwrite anything. Open a
 file and add every modification as a new entry at the end of the file.
@@ -169,7 +169,7 @@ Older versions of data can accumulate over time and take up a significant chunk 
 
 Tradeoff here is clear: no write amplification, very high read and space amplification.
 
-## Indexed log
+## v5: Indexed log
 
 The retrieval problem of the append-only log can be solved by maintaining an in-memory hash table that maps each account
 ID to the offset of its most recent record.
@@ -193,7 +193,7 @@ works.
 Space amplification remains unresolved. We do not reclaim space occupied by stale data. For oft-update data, old versions
 will significantly outnumber latest data.
 
-## Compaction
+## v6: Compacting Log
 
 Obsolete data occupying disk space remains a problem.
 
@@ -236,6 +236,110 @@ The benchmark executes the same workload against every implementation:
 - 1,000 initial insertions
 - 2,000 updates
 - 2,000 point reads
+
+## The Turning Point
+
+Compacting Log (`v6_compacting_log.rs`) is a decent database to be fair:
+
+- Efficient point lookups
+- Efficient sequential writes
+- Support for variable-length records
+- Reclamation of obsolete records through compaction
+- Reconstruction of the index upon restart
+
+For many applications, this is more than enough, no reason for further sophistry. But it does not scale well.
+
+### Restarts take longer as data grows
+
+Assume the database grows to 500GB. Every time v6 starts, it must scan the entire log to rebuild its index. At 500 MB/s
+of read throughput, v6 will take well over 15 minutes to start up.
+
+### Index will eventually grow bigger than RAM
+
+Assume each index entry costs 24 bytes. For 500 million records, our index will be about 12GB large. And it will continue
+growing. We cannot assume that our index will always fit inside RAM and **need to find a way to search an index that 
+resides on disk**.
+
+### Range queries are prohibitive
+
+Suppose someone asks for all accounts with IDs between 10000 and 20000.
+
+Our hash index cannot help with ranges: a hash function deliberately destroys key ordering, so the in-memory HashMap has
+no way to jump to 10000 and walk forward to 20000. We have to probe each key individually (or scan the entire index).
+
+Worse, an append-only log orders records by write time, not by ID. So finding a range of accounts turns into scattered, 
+random reads instead of a single sequential scan.
+
+## v7: Sorted Index Log
+
+Solves three big problems with v6:
+
+- long restart time
+- index outgrowing RAM
+- prohibitive range queries
+
+by using a sorted, fixed-width index file that is persisted on disk. We make no changes to the data file, just the index
+from v6.
+
+Change this:
+
+```rust
+pub struct IndexedLogStore {
+    file: File,
+    index: HashMap<u32, u64>,
+}
+```
+
+to:
+
+```rust
+pub struct SortedIndexStore {
+    log: File,
+    index: File,
+}
+```
+
+Index entries on file take this shape:
+
+```rust
+struct IndexEntry {
+    id: u32,
+    offset: u64,
+}
+```
+
+Each entry is serialised into 12 bytes and stored in a separate file, ordered by account identifier.
+
+<img src="./images/v7_sorted_index_log.png" height="300px">
+
+Three benefits:
+
+- Index is now persisted on disk, restart times slashed
+- Index can be searched without loading it in RAM
+- Because index keys are sorted, range queries work out of the box
+  - e.g. range query for id 107-121
+  - use binary search to locate 107 
+  - read subsequent index entries till 121
+  - fetch corresponding records from data file
+
+The index entries are contiguous but data itself is scattered throughout the append-only log file.
+
+### Breaking point
+
+Sorting index keys makes finding them very efficient, but that efficiency does not carry over when accessing the actual
+data itself. Those are still **at the mercy of random I/O**. This highlights the important distinction between 
+**computational complexity** and **I/O complexity**.
+
+Insertions are expensive. To maintain sorted order, all entries to the right of the new insert has to be shifted on disk.
+Imagine you have a 50GB index file, and the new key fits at the very start in order. All those 50GB will need to be read
+and rewritten to disk. That could easily take well over an hour.
+
+<img src="./images/v7_sorted_index_log_insertion.png" height="200px">
+
+We need some way of inserting new keys at arbitrary positions while preserving sorted order.
+
+v7 is not universally better than v6. We have gained clean restart and range queries, but traded away efficient arbitrary
+inserts.
 
 ## References
 
