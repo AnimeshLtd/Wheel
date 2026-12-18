@@ -1,5 +1,5 @@
-use super::store::{Account, Store, invalid, line};
-use super::v5_indexed_log::IndexedLogStore;
+use crate::v5_indexed_log::IndexedLogStore;
+use crate::{Account, Store, invalid, line};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};

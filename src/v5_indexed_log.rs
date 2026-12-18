@@ -1,4 +1,4 @@
-use super::store::{Account, Store, invalid, line, open_file, parse};
+use crate::{Account, Store, invalid, line, open_file, parse};
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Seek, SeekFrom, Write};

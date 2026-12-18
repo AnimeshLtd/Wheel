@@ -1,4 +1,4 @@
-use super::store::{Account, Store, line, open_file, parse};
+use crate::{Account, Store, line, open_file, parse};
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Seek, SeekFrom, Write};
 use std::path::Path;

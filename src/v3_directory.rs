@@ -1,4 +1,4 @@
-use super::store::{Account, Store, invalid, open_file};
+use crate::{Account, Store, invalid, open_file};
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::mem::size_of;
