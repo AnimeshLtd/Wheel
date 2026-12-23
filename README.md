@@ -483,12 +483,98 @@ rewrites a 4,096-byte page where v7 rewrites a 12-byte entry.
 
 ### Breaking point
 
+<img src="./images/v8_paged_index_log.png" height="300px">
+
 The page directory lives in RAM, which means it needs to be rebuilt when database starts. This will impact restart time.
 
 The page directory, despite being a sparse index, could become too large for RAM.
 
 We have encountered both these problems already in v6 (compacting log). v7 addressed those issues by storing the index
 on disk. We could store the page directory on disk, but we know how that story ends.
+
+## v9: B+ Tree Index Log
+
+v7 had a sorted, disk-resident index. But adding new values into a contiguous, sorted structure was prohibitively
+expensive.
+
+v8 divided that index into indepdently manageable pages. These pages were tracked in an in-memory directory.
+
+Pages ensure that index in v8 can grow independently, but the structure that indexes those pages (the page directory)
+cannot. Directory remains a contiguously arranged data structure. v8 solved this problem for in-memory index. Now let's 
+apply it to the page directory too.
+
+First, we move the page directory from RAM to disk.
+
+Now this on-disk page directory has extra cost when an index key needs to be inserted into the middle of the directory.
+So let's apply the v8 design of paging.
+
+We turn the page directory from a contiguous file into a paged structure itself.
+
+<img src="./images/v9_b_tree_1.png" height="300px">
+
+Ok now we have two directory pages, how do we know which directory page to consult? We need a **directory of directory
+pages**. If that structure becomes too large? We create a directory of that structure again. We recursively apply the
+page design until the highest directory consist of just **one page**.
+
+We have invented the **B-tree**.
+
+<img src="./images/v9_b_tree_2.png" height="300px">
+
+Root page is the starting point. Intermediary pages that reference other pages in the index file are called **internal 
+pages**. **Leaf pages** are index pages which contain the offset that point to actual data in the append-only log.
+
+### Reading data
+
+At each directory page, select the greatest lower bound that does not exceed the search key. Repeat the operation until
+you reach a leaf.
+
+E.g. let's search for account ID `125`. 
+
+In v8, this is a simple calculation to find the right directory slot for the page + load one page + load data.
+
+In v9, this takes the form of a tree traversal: Root -> D2 -> L4 -> load data. **v9 is not unconditionally faster than 
+v8**.
+
+<img src="./images/v9_b_tree_3_read.png" height="300px">
+
+### Split propagation
+
+In our design, a page is limited to 4,096 bytes, which works out at about 340 12-byte entries per page after the header.
+So our root page can handle 340 children. What if a new internal page is added to root? Well it will need to be split 
+two and a new root will be created above this layer which would reference the new parts.
+
+This can happen at any depth in the tree and if pages are full, a single insert can trigger a series of splits which
+cascase upwards. This is called **split propagation**. Interestingly, **the tree grows upwards** not downwards.
+
+New index entry -> create a new leaf -> new leaf splits its parent internal page -> parent splits grandparent -> .. all
+the way to the root.
+
+All the leaf pages are guaranteed to be at the same level, and this is how **the tree remains balanced** as it grows. A
+separate rebalancing operation for insertions is not needed.
+
+### Where's the root
+
+Every page can be found by following a pointer from its parent. But root has no parent, and it's location changes as the
+tree grows upwards.
+
+If the database is restarted how does it know where to begin? By reading the first page of the index file, which is
+reserved for metadata. The metadata page has a permanently known location and contains the current root page ID.
+
+<img src="./images/v9_b_tree_4_root.png" height="300px">
+
+The permanently located metadata page is called a **meta page** or **superblock**.
+
+### Breaking point
+
+<img src="./images/v9_b_tree_5_break.png" height="200px">
+
+Consider these back-to-back queries:
+- `GET 125`
+- `GET 140`
+- `GET 180`
+- `GET 125`
+
+v9 repeatedly requests the same root and internal pages. It even requests the same leaf twice.
 
 ## References
 

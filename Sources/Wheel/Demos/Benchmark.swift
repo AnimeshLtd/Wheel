@@ -21,6 +21,7 @@ package func runBenchmark() throws {
         print("compaction: \(elapsed), \(before) -> \(after) bytes")
 
         try benchmarkIndexWrites(in: directory)
+        try benchmarkBPlusTreeLookups(in: directory)
     }
 }
 
@@ -81,6 +82,32 @@ private func benchmarkIndexWrites(in directory: URL) throws {
         throw BenchmarkError.unexpectedAccounts(store: "v8")
     }
     print("Verified all \(lastID) updated accounts after reopening both stores.")
+}
+
+private func benchmarkBPlusTreeLookups(in directory: URL) throws {
+    let pageSize = 64
+    let store = try BPlusTreeIndexLog(
+        logPath: directory.appendingPathComponent("v9.log").path,
+        indexPath: directory.appendingPathComponent("v9.idx").path,
+        pageSize: pageSize
+    )
+    var inserted: UInt32 = 0
+
+    print("\nv9 point lookup (\(pageSize)-byte pages)")
+    print("accounts\tlogical index page reads\trecords fetched from log")
+    for count: UInt32 in [4, 16, 64, 256, 1_024] {
+        for id in (inserted + 1)...count {
+            try store.put(Account(id: id, balance: Int64(id)))
+        }
+        inserted = count
+        store.resetIO()
+
+        let id = count / 2
+        guard try store.get(id) == Account(id: id, balance: Int64(id)) else {
+            throw BenchmarkError.unexpectedAccounts(store: "v9")
+        }
+        print("\(count)\t\(store.indexPageReads)\t1")
+    }
 }
 
 private func benchmarkStore<Engine: Database>(
