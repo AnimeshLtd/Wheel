@@ -1,6 +1,6 @@
 # Wheel
 
-A simple database written in Rust.
+A simple database written in Swift.
 
 I wanted to learn database fundamentals from ground up and figured building one from a simple append-only file would be
 a great way to do so. One of my friends dismissed the idea as why reinvent the wheel. Hence the name.
@@ -19,26 +19,26 @@ These will become important as we evolve our design.
 
 ## Architecture
 
-Every database engine implements the `Store` trait defined in `src/lib.rs`. The end user application connects through 
-this interface. This allows database developer to swap underlying storage engine without necessitating any app-level
-changes.
+Every database engine implements the `Database` protocol defined in `Sources/Wheel/Database.swift`. The end user 
+application connects through this interface. This allows database developer to swap underlying storage engine without 
+necessitating any app-level changes.
 
 <img src="images/interface.png" height="300px">
 
-```rust
-pub trait Store {
-  fn put(&mut self, account: Account) -> std::io::Result<()>;
-  fn get(&mut self, id: u32) -> std::io::Result<Option<Account>>;
+```swift
+protocol Database {
+    mutating func put(_ account: Account) throws
+    mutating func get(_ id: UInt32) throws -> Account?
 }
 ```
 
 We use a simple `Account` data model to represent data stored. For now balances are signed 64-bit integers representing
 pennies. Account identifiers are positive 32-bit integers.
 
-```rust
-pub struct Account {
-  pub id: u32,
-  pub balance: i64,
+```swift
+struct Account: Equatable {
+    let id: UInt32
+    let balance: Int64
 }
 ```
 
@@ -57,7 +57,7 @@ Assume we are building a banking application. Our database can be simply a text 
 <img src="./images/v1_rewrite.png" height="300px">
 
 - To retrieve an account, the application opens the file, searches for the account identifier.
-- To modify a balance, it changes the corresponding file and saves the file.
+- To modify a balance, it changes the corresponding line and saves the file.
 
 For a small application this is perfectly reasonable.
 
@@ -114,7 +114,7 @@ fixed-length to variable-length fields.
 **Space amplification**: Repeated updates leave behind unused portions of the file. The file grows even if the amount of 
 useful information remains roughly constant.
 
-Here's a byte-by-byte representation (`xxd -a`) of the database after a `tests/stores.ts` run.
+Here's a byte-by-byte representation (`xxd -a`) of the database after a `Tests/v3-DirectoryTests.swift` run.
 
 ```
 00000000: 07c0 0000 0000 0000 0100 0000 0000 0000  ................
@@ -155,7 +155,7 @@ Some decent benefits:
 - writes are stored sequentially in the file and not scattered across the disk
 - existing records are not overwritten
 - retain previous versions of the data
-- write path is extremely simple (see `v4_log.rs`)
+- write path is extremely simple (see `AppendOnlyLog.swift`)
 
 **How to handle deletions?** Append a special record noting that an account no longer exists. This is called a 
 **tombstone**.
@@ -216,7 +216,7 @@ Unmanaged this could lead to disk exhaustion.
 
 ## Milestone 1: Update in-place vs append-only logs
 
-Got these numbers after running `examples/compare.rs` on my machine:
+Got these numbers after running `swift run -c release wheel-benchmark` on my machine:
 
 ```
 store          insert       update       read         reopen            bytes
@@ -239,7 +239,7 @@ The benchmark executes the same workload against every implementation:
 
 ## The Turning Point
 
-Compacting Log (`v6_compacting_log.rs`) is a decent database to be fair:
+Compacting Log (`CompactingLog.swift`) is a decent database to be fair:
 
 - Efficient point lookups
 - Efficient sequential writes
@@ -283,28 +283,34 @@ from v6.
 
 Change this:
 
-```rust
-pub struct IndexedLogStore {
-    file: File,
-    index: HashMap<u32, u64>,
+```swift
+struct IndexedLog: Database {
+    private let log: AppendOnlyLog
+    private var offsets: [UInt32: UInt64]
+
+    // ...
 }
 ```
 
 to:
 
-```rust
-pub struct SortedIndexStore {
-    log: File,
-    index: File,
+```swift
+struct SortedIndexedLog: Database {
+    private let log: PositionalFile
+    private let index: SortedIndex
+
+    // ...
 }
 ```
 
 Index entries on file take this shape:
 
-```rust
-struct IndexEntry {
-    id: u32,
-    offset: u64,
+```swift
+struct IndexEntry: Equatable {
+    let id: UInt32
+    let offset: UInt64
+
+    // ...
 }
 ```
 

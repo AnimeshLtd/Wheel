@@ -1,0 +1,3 @@
+import Wheel
+
+try runSortedIndexDemo()
