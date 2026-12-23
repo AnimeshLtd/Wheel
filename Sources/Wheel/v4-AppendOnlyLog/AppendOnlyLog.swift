@@ -48,15 +48,19 @@ struct AppendOnlyLog: Database {
     }
     
     /// Reads the first record starting at the given byte offset
-    func readRecord(at offset: UInt64) throws -> Account? {
+    func readRecord(at offset: UInt64, requiringNewline: Bool = false) throws -> Account? {
         var result: Account?
         
-        try scanRecords(from: offset, requiringNewline: false) { _, account in
+        try scanRecords(from: offset, requiringNewline: requiringNewline) { _, account in
             result = account
             return false
         }
         
         return result
+    }
+
+    func sizeInBytes() throws -> UInt64 {
+        try file.sizeInBytes()
     }
     
     /// The visitor returns true to continue or false to stop

@@ -17,6 +17,10 @@ Three important measures of database efficiency are:
 
 These will become important as we evolve our design.
 
+The methodology followed throughout this project:
+
+Requirement → Problem → Design → Visualisation → Trade-offs → Swift implementation → Experiments
+
 ## Architecture
 
 Every database engine implements the `Database` protocol defined in `Sources/Wheel/Database.swift`. The end user 
@@ -346,6 +350,145 @@ We need some way of inserting new keys at arbitrary positions while preserving s
 
 v7 is not universally better than v6. We have gained clean restart and range queries, but traded away efficient arbitrary
 inserts.
+
+## v8: Paged Index Log
+
+v7 gave us a sorted index that is efficient to search but expensive to modify.
+
+**Engineering question**: how to maintain sorted order in the index file without having to rearrange the entire file on 
+every insertion?
+
+### Iteration 1: Leave some space
+
+Leave some deliberately empty slots between index entries. We are sacrificing a little storage efficiency to make inserts
+cheaper.
+
+<img src="./images/v8_iteration_1.png" height="200px">
+
+Two problems with this:
+
+- searching for a key becomes more complicated as some positions contain no keys
+- inserts may not be uniformly distributed, heavily used region will eventually run of space, even when there is plenty
+  of space left in low-traffic zones
+
+Need a better way to manage spare capacity.
+
+### Iteration 2: Sub-divide the index
+
+Break up the index into smaller, independently sorted regions. E.g. each region could hold a maximum of four key entries.
+This bounds the number of entries that must be moved during an insertion.
+
+<img src="./images/v8_iteration_2_1.png" height="200px">
+<img src="./images/v8_iteration_2_2.png" height="200px">
+
+Another advantage: keys no longer need to be adjacent to their logical successor throughout the index file. The sorted
+order needs to be maintained within a region only.
+
+But where should these "regions" live on disk?
+
+### Iteration 3: Page
+
+We could make each region a separate file, but at scale that would mean juggling millions of files and paying I/O tithe.
+
+Simpler to keep a single file divided into fixed-size regions. In this project, each region occupies 4,096 bytes. Having
+fixed-size regions simplifies expansion and allow offset-based region lookup.
+
+$$
+\text{Region offset} = \text{Region ID} \times 4096
+$$
+
+We did this in v1 too. The difference is of scope: v1 fixed size of an individual record, v8 is fixing size of a 
+**collection of records**. This collection or region in database engineering parlance is called a **page**.
+
+When a page becomes full, we could shift entries onto neighbouring pages. But that reintroduces the problem seen in v7.
+Instead, allocate a new page and divide the entries between the two pages. This is called **page splitting**.
+
+<img src="./images/v8_iteration_3_1.png" height="300px">
+
+And where should these new pages go physically? Append them to the end of the file. This results in a profound change: 
+**the physical order of pages on disk no longer correspond to the logical sort order of the keys**. In other words, the
+logical order of the index had become decoupled with the physical order of the file.
+
+<img src="./images/v8_iteration_3_2.png" height="200px">
+
+In v7 our index keys were ordered, which made searching for a given key efficient. Our keys are still sorted, but now
+they reside within pages, and these pages are physically unordered.
+
+We could create a linked list: page 0 -> page 1 -> page 2 and so on. That would be linear search, and it works well for
+range queries **once we have located the starting page**.
+
+```swift
+struct IndexPage {
+    var entries: [IndexEntry]
+    var nextPageID: UInt64?
+}
+```
+
+But how do we locate the starting page? How do I find out which page contains key ID 33?
+
+Create an **index of pages**. A small directory (hello v3!) recording the lowest key boundary associated with each page.
+Sort the directory by key boundary.
+
+<img src="./images/v8_iteration_3_3.png" height="300px">
+ 
+To find account `55`:
+
+1. Perform binary search on page directory in RAM
+2. Identify the largest boundary that does not exceed `55`: in this example `50`
+3. Read page 3 from disk
+4. Perform binary search within that page to fetch index entry `55`
+5. Retrieve the account data from append-only log using the offset from index entry `55`
+
+This design reduces the search of persistent index (the OG, on disk) to **one logical page read** as long as the page 
+directory fits within RAM. In v7, the same lookup would have run binary search across the entire index, not a page.
+
+Page directory is an example of a **sparse index**. Sparse indexes typically reference a group or subdivision instead of
+individual records. They help in reducing the search space. In v8, the on-disk persisted index is dense because it points
+at an individual record in append-only log. The new in-memory directory is sparse, because it points at a page which is
+collection of index entries. The directory lookup alone isn't sufficient, its result must be searched for the target 
+index entry.
+
+Because sparse indexes only reference a subset of data, they are much smaller than dense indexes over the same dataset.
+
+### The page format
+
+Each page is 4,096 bytes large. It contains a 16-byte header made up of:
+
+- 4-byte entry count `UInt32`
+- 4-byte lower key boundary `UInt32`
+- 8-byte next page ID `UInt64`
+
+This page header could live in the page directory too.
+
+The remaining 4080 bytes of space is reserved for index entries. An index entry takes up 12 bytes. So a single page can
+hold up to 340 index entries.
+
+Imagine if we had 1 billion accounts. Our on-disk persisted index has an entry for each account. Our page directory has
+an entry for each page.
+
+- Size of on-disk index = Size of index entry × number of accounts = 12 bytes × 1 billion = **12GB**
+- Size of page directory = Size of a page header × (number of accounts / 340) = 16 bytes × 2.95 million = **47MB**
+
+For insertion-heavy workload, v8 is superior to v7. v8 needs to write at most one or two index page. In v7, new key at 
+the beginning was an `O(N)` operation. However, for workloads mainly dealing with existing-key updates, the improvements
+are less impressive: v7 updates the individual entry, v8 writes an entire page (of 4 entries). No clear cut winner.
+
+| Phase | v7 index bytes written | v8 index bytes written | v8 page splits |
+|---|---:|---:|---:|
+| Shuffled inserts | 299,188,188 | 41,119,744 | 39 |
+| Existing-key updates | 120,000 | 40,960,000 | 0 |
+
+v8 wrote 86.3% fewer index bytes for shuffled inserts. For existing-key updates, it wrote 341× as many bytes because it
+rewrites a 4,096-byte page where v7 rewrites a 12-byte entry.
+
+### Breaking point
+
+The page directory lives in RAM, which means it needs to be rebuilt when database starts. This will impact restart time.
+
+The page directory, despite being a sparse index, could become too large for RAM.
+
+We have encountered both these problems already in v6 (compacting log). v7 addressed those issues by storing the index
+on disk. We could store the page directory on disk, but we know how that story ends.
 
 ## References
 
