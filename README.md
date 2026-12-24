@@ -576,7 +576,16 @@ Consider these back-to-back queries:
 
 v9 repeatedly requests the same root and internal pages. It even requests the same leaf twice.
 
-## Road ahead
+## v10: Bounded Buffer Pool
+
+The collection of actively used pages is called the working set. A database can perform extremely well if its working
+set fits comfortably in memory.
+
+If it does, we can cache the working set in RAM, reducing physical disk reads significantly.
+
+<img src="./images/v10_bounded_buffer_pool.png" height="500px">
+
+## End of the road
 
 v9 can maintain an enormous ordered index, search it efficiently, grow it incrementally, and reopen it without reconstructing an in-memory directory.
 
