@@ -576,6 +576,14 @@ Consider these back-to-back queries:
 
 v9 repeatedly requests the same root and internal pages. It even requests the same leaf twice.
 
+## Road ahead
+
+v9 can maintain an enormous ordered index, search it efficiently, grow it incrementally, and reopen it without reconstructing an in-memory directory.
+
+But it has substantially increased the number of requests database makes to the filesystem. The operating system does have a file system cache, and we choose to rely on it and stop reinventing the Wheel :)
+
+If we continued, we'd "invent" page caches, buffer pools and other things along the way that are found in a proper production-ready modern database.
+
 ## References
 
 The following resources represent elite ball knowledge on this matter:
